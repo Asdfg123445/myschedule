@@ -343,12 +343,6 @@ body.is-dragging * { cursor: grabbing !important; user-select: none !important; 
   transform: translate(-50%, -50%) rotate(-2deg);
 }
 
-.drag-hint {
-  margin: 10px 0 0;
-  font-size: 12px;
-  color: var(--muted);
-}
-
 /* 触屏设备：日程条支持长按拖动（touch-action: none 避免拖到一半被页面滚动抢走），
    长按不弹浏览器菜单（配合 JS 里的 contextmenu 拦截） */
 @media (pointer: coarse) {

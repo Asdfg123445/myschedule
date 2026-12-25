@@ -909,13 +909,13 @@
 
     fTitle.value = ev ? ev.title : '';
     fDate.value = ev ? ev.date : (presetDate || selectedDate || todayStr());
-    fAllDay.checked = ev ? ev.allDay : false;
+    fAllDay.checked = ev ? ev.allDay : true;   // 新建日程默认"全天"
     fStart.value = ev && !ev.allDay ? ev.start : '';
     fEnd.value = ev && !ev.allDay ? ev.end : '';
     fRepeat.value = ev ? ev.repeat : 'none';
     fNote.value = ev ? ev.note : '';
     selectedCat = ev ? ev.category : 'work';
-    renderRemindOptions(!!(ev && ev.allDay), ev ? ev.remind : -1);
+    renderRemindOptions(fAllDay.checked, ev ? ev.remind : -1);
 
     renderCatPicker();
     syncTimeRow();
