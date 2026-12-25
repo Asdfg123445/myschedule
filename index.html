@@ -1,0 +1,149 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#3b6ef6">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="description" content="个人日程管理：记录、查看、搜索、备份，本地离线可用">
+  <title>我的日程</title>
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" type="image/png" href="icons/icon-192.png">
+  <link rel="apple-touch-icon" href="icons/icon-192.png">
+  <link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <span class="logo" aria-hidden="true">📅</span>
+      <h1>我的日程</h1>
+    </div>
+
+    <div class="search-wrap">
+      <input id="searchInput" type="search" placeholder="搜索日程…" autocomplete="off" aria-label="搜索日程">
+    </div>
+
+    <div class="actions">
+      <button id="todayBtn" type="button" class="btn ghost" title="回到今天">今天</button>
+      <button id="newBtn" type="button" class="btn primary">＋ 新建日程</button>
+      <div class="menu-wrap">
+        <button id="menuBtn" type="button" class="btn ghost icon" title="更多" aria-label="更多" aria-haspopup="true" aria-expanded="false">⋯</button>
+        <div id="menu" class="menu hidden" role="menu">
+          <button id="exportBtn" type="button" role="menuitem">导出备份（.json）</button>
+          <button id="importBtn" type="button" role="menuitem">导入备份</button>
+          <button id="installBtn" type="button" role="menuitem" class="hidden">安装到桌面</button>
+          <button id="clearBtn" type="button" role="menuitem" class="danger-text">清空所有日程</button>
+        </div>
+      </div>
+    </div>
+  </header>
+
+  <main class="layout">
+    <section class="calendar-panel" aria-label="月历">
+      <div class="cal-head">
+        <button id="prevMonth" type="button" class="icon-btn" aria-label="上个月">‹</button>
+        <h2 id="monthLabel">2026年12月</h2>
+        <button id="nextMonth" type="button" class="icon-btn" aria-label="下个月">›</button>
+      </div>
+      <div class="weekdays" aria-hidden="true">
+        <span>一</span><span>二</span><span>三</span><span>四</span><span>五</span><span>六</span><span>日</span>
+      </div>
+      <div id="calGrid" class="cal-grid" role="grid" aria-label="日历"></div>
+      <div id="legend" class="legend"></div>
+    </section>
+
+    <section class="agenda-panel" aria-label="日程列表">
+      <div class="agenda-head">
+        <h2 id="agendaTitle">今天</h2>
+        <span id="agendaSub" class="muted"></span>
+      </div>
+      <div id="agendaList" class="agenda-list"></div>
+
+      <div id="upcomingSection">
+        <div class="section-head">
+          <span>即将到来</span>
+          <span class="muted">未来 30 天</span>
+        </div>
+        <div id="upcomingList" class="agenda-list"></div>
+      </div>
+    </section>
+  </main>
+
+  <button id="fab" type="button" class="fab" aria-label="新建日程">＋</button>
+
+  <!-- 新建 / 编辑弹窗 -->
+  <div id="modal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="modalTitle">
+    <div class="modal-card">
+      <div class="modal-head">
+        <h3 id="modalTitle">新建日程</h3>
+        <button id="closeModal" type="button" class="icon-btn" aria-label="关闭">✕</button>
+      </div>
+
+      <form id="eventForm" novalidate>
+        <label class="field">
+          <span class="label">标题</span>
+          <input id="fTitle" type="text" maxlength="60" placeholder="例如：牙医复诊" autocomplete="off" required>
+        </label>
+
+        <div class="row">
+          <label class="field">
+            <span class="label">日期</span>
+            <input id="fDate" type="date" required>
+          </label>
+          <label class="check">
+            <input id="fAllDay" type="checkbox">
+            <span>全天</span>
+          </label>
+        </div>
+
+        <div class="row" id="timeRow">
+          <label class="field">
+            <span class="label">开始时间</span>
+            <input id="fStart" type="time">
+          </label>
+          <label class="field">
+            <span class="label">结束时间</span>
+            <input id="fEnd" type="time">
+          </label>
+        </div>
+
+        <div class="field">
+          <span class="label">分类</span>
+          <div id="catPicker" class="cat-picker" role="group" aria-label="分类"></div>
+        </div>
+
+        <label class="field">
+          <span class="label">重复</span>
+          <select id="fRepeat">
+            <option value="none">不重复</option>
+            <option value="daily">每天</option>
+            <option value="weekly">每周</option>
+            <option value="monthly">每月</option>
+            <option value="yearly">每年</option>
+          </select>
+        </label>
+
+        <label class="field">
+          <span class="label">备注</span>
+          <textarea id="fNote" rows="2" maxlength="300" placeholder="可选，比如地点、要带的东西"></textarea>
+        </label>
+
+        <div id="formError" class="form-error hidden" role="alert"></div>
+
+        <div class="modal-foot">
+          <button id="deleteBtn" type="button" class="btn danger hidden">删除</button>
+          <span class="spacer"></span>
+          <button id="cancelBtn" type="button" class="btn ghost">取消</button>
+          <button type="submit" class="btn primary">保存</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
+  <input id="importFile" type="file" accept="application/json,.json" hidden>
+
+  <script src="js/app.js"></script>
+</body>
+</html>
