@@ -7,6 +7,26 @@
 
   /* ---------- 常量 ---------- */
   var STORAGE_KEY = 'myschedule.events.v1';
+  var FIRED_KEY = 'myschedule.fired.v1';     // 已响过的提醒（避免重复响）
+  var SNOOZE_KEY = 'myschedule.snooze.v1';   // "稍后提醒"的待响时间
+
+  // 提醒选项（值 = 提前多少分钟，-1 = 不提醒；全天日程固定当天 09:00）
+  var REMIND_OPTIONS_TIMED = [
+    { v: -1, t: '不提醒' },
+    { v: 0, t: '准时提醒' },
+    { v: 5, t: '提前 5 分钟' },
+    { v: 15, t: '提前 15 分钟' },
+    { v: 30, t: '提前 30 分钟' },
+    { v: 60, t: '提前 1 小时' },
+    { v: 1440, t: '提前 1 天' }
+  ];
+  var REMIND_OPTIONS_ALLDAY = [
+    { v: -1, t: '不提醒' },
+    { v: 0, t: '当天 09:00 提醒' }
+  ];
+  var REMIND_CATCHUP_MS = 15 * 60 * 1000;    // 打开页面时补响 15 分钟内错过的提醒
+  var REMIND_CHECK_MS = 20000;               // 每 20 秒检查一次
+  var ALLDAY_REMIND_HOUR = 9;
 
   var CATEGORIES = [
     { id: 'work',   name: '工作', color: '#3b6ef6' },
@@ -100,6 +120,12 @@
   var importFile = $('importFile');
   var moveBanner = $('moveBanner');
   var moveBannerText = $('moveBannerText');
+  var fRemind = $('fRemind');
+  var reminderAlert = $('reminderAlert');
+  var reminderTitle = $('reminderTitle');
+  var reminderInfo = $('reminderInfo');
+  var reminderSnooze = $('reminderSnooze');
+  var reminderOk = $('reminderOk');
 
   /* ---------- 状态 ---------- */
   var events = loadEvents();
@@ -130,6 +156,10 @@
     var catId = catExists(raw.category) ? raw.category : 'other';
     var repeat = REPEAT_NAMES.hasOwnProperty(raw.repeat) ? raw.repeat : 'none';
 
+    var remind = Number(raw.remind);
+    if (!isFinite(remind) || remind < -1 || !isValidRemind(remind)) remind = -1;
+    if (allDay && remind >= 0) remind = 0; // 全天日程只在当天 09:00 提醒
+
     return {
       id: typeof raw.id === 'string' && raw.id ? raw.id : genId(),
       title: title.slice(0, 60),
@@ -139,10 +169,18 @@
       end: end,
       category: catId,
       repeat: repeat,
+      remind: remind,
       note: typeof raw.note === 'string' ? raw.note.slice(0, 300) : '',
       createdAt: Number(raw.createdAt) || Date.now(),
       updatedAt: Number(raw.updatedAt) || Date.now()
     };
+  }
+
+  function isValidRemind(v) {
+    for (var i = 0; i < REMIND_OPTIONS_TIMED.length; i++) {
+      if (REMIND_OPTIONS_TIMED[i].v === v) return true;
+    }
+    return false;
   }
 
   function normalizeTime(t) {
@@ -756,6 +794,25 @@
     fEnd.disabled = allDay;
   }
 
+  function renderRemindOptions(allDay, value) {
+    var list = allDay ? REMIND_OPTIONS_ALLDAY : REMIND_OPTIONS_TIMED;
+    fRemind.replaceChildren();
+    list.forEach(function (o) {
+      var opt = document.createElement('option');
+      opt.value = String(o.v);
+      opt.textContent = o.t;
+      fRemind.appendChild(opt);
+    });
+    var str = String(value);
+    fRemind.value = list.some(function (o) { return String(o.v) === str; }) ? str : '-1';
+  }
+
+  function syncRemindSelect() {
+    var prev = Number(fRemind.value);
+    if (isNaN(prev)) prev = -1;
+    renderRemindOptions(fAllDay.checked, fAllDay.checked ? (prev >= 0 ? 0 : -1) : prev);
+  }
+
   function showFormError(msg) {
     formError.textContent = msg;
     formError.classList.remove('hidden');
@@ -786,6 +843,7 @@
     fRepeat.value = ev ? ev.repeat : 'none';
     fNote.value = ev ? ev.note : '';
     selectedCat = ev ? ev.category : 'work';
+    renderRemindOptions(!!(ev && ev.allDay), ev ? ev.remind : -1);
 
     renderCatPicker();
     syncTimeRow();
@@ -828,6 +886,7 @@
       end: end,
       category: selectedCat,
       repeat: fRepeat.value,
+      remind: Number(fRemind.value) >= 0 ? Number(fRemind.value) : -1,
       note: fNote.value.trim()
     };
 
@@ -847,6 +906,11 @@
     saveEvents();
     closeModal();
     selectDate(date);
+
+    if (data.remind >= 0) {
+      ensureNotifyPermission();            // 用户主动设置提醒时，顺便申请系统通知权限
+      setTimeout(checkReminders, 300);     // 如果到点时间已到，马上响
+    }
   }
 
   function deleteEditing() {
@@ -924,6 +988,218 @@
     toast('已清空');
   }
 
+  /* ============================================================
+   * 闹钟提醒
+   * 说明：网页应用在"打开着"的时候才会准时响（切到后台但没被杀掉也行）；
+   * 完全关闭后也要准时响，需要打包成 APK 使用系统闹钟（见操作手册）。
+   * ============================================================ */
+  var reminderQueue = [];
+  var currentSnoozeKey = null;
+  var audioCtx = null;
+
+  function loadMap(key) {
+    try {
+      var raw = localStorage.getItem(key);
+      var obj = raw ? JSON.parse(raw) : {};
+      return obj && typeof obj === 'object' ? obj : {};
+    } catch (e) { return {}; }
+  }
+
+  function saveMap(key, obj) {
+    try { localStorage.setItem(key, JSON.stringify(obj)); } catch (e) { /* 忽略 */ }
+  }
+
+  function pruneFired(map) {
+    var cutoff = Date.now() - 7 * 24 * 60 * 60 * 1000;
+    Object.keys(map).forEach(function (k) {
+      if (typeof map[k] !== 'number' || map[k] < cutoff) delete map[k];
+    });
+    return map;
+  }
+
+  // 某条日程在某个日期应该响铃的时间戳（毫秒）；不需要提醒返回 null
+  function reminderTime(ev, dateStr) {
+    if (ev.remind < 0) return null;
+    var base = fromDateStr(dateStr);
+    if (ev.allDay) {
+      base.setHours(ALLDAY_REMIND_HOUR, 0, 0, 0);
+      return base.getTime();
+    }
+    if (!ev.start) return null;
+    var p = ev.start.split(':');
+    base.setHours(Number(p[0]), Number(p[1]), 0, 0);
+    return base.getTime() - ev.remind * 60 * 1000;
+  }
+
+  function checkReminders() {
+    var now = Date.now();
+    var fired = pruneFired(loadMap(FIRED_KEY));
+    var snooze = loadMap(SNOOZE_KEY);
+    var firedChanged = false;
+    var snoozeChanged = false;
+    var due = [];
+
+    // 检查今天前后几天（覆盖"提前 1 天"以及打开页面时的补响）
+    var startD = addDays(new Date(), -2);
+    var endD = addDays(new Date(), 1);
+
+    events.forEach(function (ev) {
+      if (ev.remind < 0) return;
+      for (var cur = new Date(startD.getFullYear(), startD.getMonth(), startD.getDate()); cur <= endD; cur = addDays(cur, 1)) {
+        var ds = toDateStr(cur);
+        if (!occursOn(ev, ds)) continue;
+        var fireAt = reminderTime(ev, ds);
+        if (fireAt === null) continue;
+        var key = ev.id + '|' + ds + '|' + fireAt;
+
+        // 设置了"稍后提醒"：到点再响
+        if (snooze[key]) {
+          if (now >= snooze[key]) {
+            delete snooze[key];
+            snoozeChanged = true;
+            due.push({ ev: ev, date: ds });
+          }
+          continue;
+        }
+        if (fired[key]) continue;
+
+        if (now >= fireAt) {
+          fired[key] = fireAt;
+          firedChanged = true;
+          if (now - fireAt <= REMIND_CATCHUP_MS) {
+            due.push({ ev: ev, date: ds });
+          }
+        }
+      }
+    });
+
+    if (firedChanged) saveMap(FIRED_KEY, fired);
+    if (snoozeChanged) saveMap(SNOOZE_KEY, snooze);
+
+    due.forEach(function (item) { fireReminder(item.ev, item.date); });
+  }
+
+  function fireReminder(ev, dateStr) {
+    var info = formatTime(ev) + ' · ' + formatDateWithWeek(dateStr) + (ev.note ? ' · ' + ev.note : '');
+    var key = ev.id + '|' + dateStr + '|' + reminderTime(ev, dateStr);
+
+    playAlarmSound();
+    if (navigator.vibrate) { try { navigator.vibrate([300, 120, 300, 120, 300]); } catch (e) { /* 忽略 */ } }
+    showSystemNotification('日程提醒：' + ev.title, info, key);
+    toast('⏰ ' + ev.title);
+    enqueueReminder(ev.title, info, key);
+  }
+
+  function enqueueReminder(title, info, snoozeKey) {
+    reminderQueue.push({ title: title, info: info, snoozeKey: snoozeKey || null });
+    if (reminderAlert.classList.contains('hidden')) showNextReminder();
+  }
+
+  function showNextReminder() {
+    var item = reminderQueue.shift();
+    if (!item) {
+      reminderAlert.classList.add('hidden');
+      currentSnoozeKey = null;
+      return;
+    }
+    currentSnoozeKey = item.snoozeKey;
+    reminderTitle.textContent = item.title;
+    reminderInfo.textContent = item.info;
+    reminderSnooze.classList.toggle('hidden', !item.snoozeKey);
+    reminderAlert.classList.remove('hidden');
+  }
+
+  function dismissReminder(snooze) {
+    if (snooze && currentSnoozeKey) snoozeReminder(currentSnoozeKey);
+    currentSnoozeKey = null;
+    if (reminderQueue.length) showNextReminder();
+    else reminderAlert.classList.add('hidden');
+  }
+
+  function snoozeReminder(key) {
+    var s = loadMap(SNOOZE_KEY);
+    s[key] = Date.now() + 10 * 60 * 1000;
+    saveMap(SNOOZE_KEY, s);
+    toast('10 分钟后再提醒');
+  }
+
+  /* ----- 铃声（用 Web Audio 生成，不需要音频文件） ----- */
+  function ensureAudio() {
+    try {
+      if (!audioCtx) {
+        var AC = window.AudioContext || window.webkitAudioContext;
+        if (!AC) return null;
+        audioCtx = new AC();
+      }
+      if (audioCtx.state === 'suspended') audioCtx.resume();
+      return audioCtx;
+    } catch (e) { return null; }
+  }
+
+  function beep(ctx, time, freq, dur) {
+    var osc = ctx.createOscillator();
+    var gain = ctx.createGain();
+    osc.type = 'sine';
+    osc.frequency.value = freq;
+    gain.gain.setValueAtTime(0.0001, time);
+    gain.gain.exponentialRampToValueAtTime(0.25, time + 0.02);
+    gain.gain.exponentialRampToValueAtTime(0.0001, time + dur);
+    osc.connect(gain);
+    gain.connect(ctx.destination);
+    osc.start(time);
+    osc.stop(time + dur + 0.03);
+  }
+
+  function playAlarmSound() {
+    var ctx = ensureAudio();
+    if (!ctx) return;
+    try {
+      var t = ctx.currentTime + 0.05;
+      for (var i = 0; i < 3; i++) {
+        beep(ctx, t + i * 0.55, 880, 0.18);
+        beep(ctx, t + i * 0.55 + 0.2, 1174.66, 0.18);
+      }
+    } catch (e) { /* 忽略 */ }
+  }
+
+  /* ----- 系统通知 ----- */
+  function ensureNotifyPermission() {
+    if (!('Notification' in window)) return;
+    if (Notification.permission === 'default') {
+      try {
+        var p = Notification.requestPermission();
+        if (p && p.catch) p.catch(function () { /* 忽略 */ });
+      } catch (e) { /* 忽略 */ }
+    }
+  }
+
+  function showSystemNotification(title, body, tag) {
+    if (!('Notification' in window) || Notification.permission !== 'granted') return;
+    var opts = { body: body, tag: tag, renotify: true, icon: 'icons/icon-192.png', badge: 'icons/icon-192.png', lang: 'zh-CN' };
+    function fallback() {
+      try { new Notification(title, opts); } catch (e) { /* 忽略 */ }
+    }
+    if (navigator.serviceWorker && navigator.serviceWorker.ready) {
+      navigator.serviceWorker.ready.then(function (reg) {
+        if (reg && typeof reg.showNotification === 'function') {
+          reg.showNotification(title, opts).catch(fallback);
+        } else {
+          fallback();
+        }
+      }).catch(fallback);
+    } else {
+      fallback();
+    }
+  }
+
+  function testReminder() {
+    ensureNotifyPermission();
+    playAlarmSound();
+    if (navigator.vibrate) { try { navigator.vibrate([300, 120, 300]); } catch (e) { /* 忽略 */ } }
+    showSystemNotification('日程提醒（测试）', '听到铃声并看到这条提醒，说明闹钟功能正常', 'myschedule-test');
+    enqueueReminder('测试提醒', '听到铃声并看到这条提醒，说明闹钟功能正常', null);
+  }
+
   /* ---------- 提示条 ---------- */
   function toast(msg) {
     toastEl.textContent = msg;
@@ -957,7 +1233,6 @@
     $('closeModal').addEventListener('click', closeModal);
     $('cancelBtn').addEventListener('click', closeModal);
     deleteBtn.addEventListener('click', deleteEditing);
-    fAllDay.addEventListener('change', syncTimeRow);
 
     modal.addEventListener('mousedown', function (e) {
       if (e.target === modal) closeModal();
@@ -974,11 +1249,26 @@
     $('exportBtn').addEventListener('click', function () { toggleMenu(false); exportData(); });
     $('importBtn').addEventListener('click', function () { toggleMenu(false); importFile.click(); });
     $('clearBtn').addEventListener('click', function () { toggleMenu(false); clearAll(); });
+    $('testRemindBtn').addEventListener('click', function () { toggleMenu(false); testReminder(); });
     $('moveCancel').addEventListener('click', cancelMove);
     importFile.addEventListener('change', handleImportFile);
 
+    // 提醒弹窗按钮
+    reminderOk.addEventListener('click', function () { dismissReminder(false); });
+    reminderSnooze.addEventListener('click', function () { dismissReminder(true); });
+
+    // 全天 / 定时切换时，提醒选项跟着变
+    fAllDay.addEventListener('change', function () {
+      syncTimeRow();
+      syncRemindSelect();
+    });
+
+    // 第一次点屏幕时解锁声音（浏览器要求先有用户操作才能播放声音）
+    document.addEventListener('pointerdown', function () { ensureAudio(); }, { passive: true });
+
     document.addEventListener('keydown', function (e) {
       if (e.key === 'Escape') {
+        if (!reminderAlert.classList.contains('hidden')) { dismissReminder(false); return; }
         if (!modal.classList.contains('hidden')) closeModal();
         cancelMove();
         toggleMenu(false);
@@ -1020,6 +1310,14 @@
     renderLegend();
     bindEvents();
     renderAll();
+
+    // 闹钟提醒：启动时检查一次，之后每 20 秒检查一次；回到页面时也检查
+    checkReminders();
+    setInterval(checkReminders, REMIND_CHECK_MS);
+    document.addEventListener('visibilitychange', function () {
+      if (!document.hidden) checkReminders();
+    });
+    window.addEventListener('focus', checkReminders);
 
     // 注册离线缓存（仅 http/https 环境生效）
     if ('serviceWorker' in navigator &&

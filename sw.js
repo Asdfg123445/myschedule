@@ -1,7 +1,7 @@
 /* 我的日程 · 离线缓存 Service Worker
  * 修改了页面文件后，把下面的版本号 +1（例如 v1 -> v2），
  * 用户下次打开就会自动拿到新版本。 */
-var CACHE_NAME = 'myschedule-v3';
+var CACHE_NAME = 'myschedule-v4';
 
 var ASSETS = [
   './',
@@ -34,6 +34,18 @@ self.addEventListener('activate', function (event) {
       }));
     }).then(function () {
       return self.clients.claim();
+    })
+  );
+});
+
+self.addEventListener('notificationclick', function (event) {
+  event.notification.close();
+  event.waitUntil(
+    self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then(function (list) {
+      for (var i = 0; i < list.length; i++) {
+        if ('focus' in list[i]) return list[i].focus();
+      }
+      if (self.clients.openWindow) return self.clients.openWindow('./index.html');
     })
   );
 });

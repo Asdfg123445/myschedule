@@ -30,6 +30,7 @@
       <div class="menu-wrap">
         <button id="menuBtn" type="button" class="btn ghost icon" title="更多" aria-label="更多" aria-haspopup="true" aria-expanded="false">⋯</button>
         <div id="menu" class="menu hidden" role="menu">
+          <button id="testRemindBtn" type="button" role="menuitem">试响提醒（测试）</button>
           <button id="exportBtn" type="button" role="menuitem">导出备份（.json）</button>
           <button id="importBtn" type="button" role="menuitem">导入备份</button>
           <button id="installBtn" type="button" role="menuitem" class="hidden">安装到桌面</button>
@@ -120,16 +121,22 @@
           <div id="catPicker" class="cat-picker" role="group" aria-label="分类"></div>
         </div>
 
-        <label class="field">
-          <span class="label">重复</span>
-          <select id="fRepeat">
-            <option value="none">不重复</option>
-            <option value="daily">每天</option>
-            <option value="weekly">每周</option>
-            <option value="monthly">每月</option>
-            <option value="yearly">每年</option>
-          </select>
-        </label>
+        <div class="row">
+          <label class="field">
+            <span class="label">重复</span>
+            <select id="fRepeat">
+              <option value="none">不重复</option>
+              <option value="daily">每天</option>
+              <option value="weekly">每周</option>
+              <option value="monthly">每月</option>
+              <option value="yearly">每年</option>
+            </select>
+          </label>
+          <label class="field">
+            <span class="label">闹钟提醒</span>
+            <select id="fRemind"></select>
+          </label>
+        </div>
 
         <label class="field">
           <span class="label">备注</span>
@@ -145,6 +152,19 @@
           <button type="submit" class="btn primary">保存</button>
         </div>
       </form>
+    </div>
+  </div>
+
+  <!-- 到点提醒弹窗 -->
+  <div id="reminderAlert" class="reminder-alert hidden" role="alertdialog" aria-modal="true" aria-labelledby="reminderTitle">
+    <div class="reminder-card">
+      <div class="reminder-head"><span class="reminder-bell" aria-hidden="true">⏰</span><span>日程提醒</span></div>
+      <div id="reminderTitle" class="reminder-title"></div>
+      <div id="reminderInfo" class="reminder-info"></div>
+      <div class="reminder-foot">
+        <button id="reminderSnooze" type="button" class="btn ghost small">稍后提醒（10 分钟）</button>
+        <button id="reminderOk" type="button" class="btn primary small">知道了</button>
+      </div>
     </div>
   </div>
 
