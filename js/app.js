@@ -22,6 +22,10 @@
 
   var WEEKDAY_CN = ['日', '一', '二', '三', '四', '五', '六'];
 
+  // 月历格子里最多显示几条日程（窄屏 1 条，宽屏 2 条），其余折叠成 +N
+  var MAX_CHIPS_WIDE = 2;
+  var MAX_CHIPS_NARROW = 1;
+
   /* ---------- 日期工具 ---------- */
   function pad2(n) { return n < 10 ? '0' + n : '' + n; }
 
@@ -230,6 +234,36 @@
     return ev.start;
   }
 
+  function hexToRgba(hex, alpha) {
+    var h = String(hex).replace('#', '');
+    if (h.length === 3) h = h[0] + h[0] + h[1] + h[1] + h[2] + h[2];
+    var n = parseInt(h, 16);
+    return 'rgba(' + ((n >> 16) & 255) + ',' + ((n >> 8) & 255) + ',' + (n & 255) + ',' + alpha + ')';
+  }
+
+  /* ---------- 月历里的小日程条（可拖动改期） ---------- */
+  function buildChip(ev) {
+    var chip = document.createElement('button');
+    chip.type = 'button';
+    chip.className = 'chip';
+    chip.dataset.eventId = ev.id;
+    chip.style.setProperty('--cat', catColor(ev.category));
+    chip.style.setProperty('--cat-soft', hexToRgba(catColor(ev.category), 0.16));
+    chip.title = ev.title + ' · ' + formatTime(ev) + '（拖动可改期）';
+
+    var txt = document.createElement('span');
+    txt.className = 'chip-text';
+    txt.textContent = ev.title;
+    chip.appendChild(txt);
+
+    chip.addEventListener('click', function (e) {
+      if (Date.now() < suppressClickUntil) return;
+      e.stopPropagation();
+      openModal(ev.id);
+    });
+    return chip;
+  }
+
   /* ---------- 渲染：月历 ---------- */
   function renderCalendar() {
     monthLabel.textContent = viewYear + '年' + (viewMonth + 1) + '月';
@@ -247,10 +281,11 @@
       var d = addDays(gridStart, i);
       var ds = toDateStr(d);
 
-      var cell = document.createElement('button');
-      cell.type = 'button';
+      var cell = document.createElement('div');
       cell.className = 'day-cell';
       cell.dataset.date = ds;
+      cell.setAttribute('role', 'gridcell');
+      cell.setAttribute('tabindex', '0');
       cell.setAttribute('aria-label', formatDateWithWeek(ds));
 
       if (d.getMonth() !== viewMonth) cell.classList.add('other-month');
@@ -264,25 +299,29 @@
 
       var dayEvents = eventsOn(ds);
       if (dayEvents.length) {
-        var dots = document.createElement('span');
-        dots.className = 'dots';
-        dayEvents.slice(0, 3).forEach(function (ev) {
-          var dot = document.createElement('i');
-          dot.className = 'dot';
-          dot.style.background = catColor(ev.category);
-          dots.appendChild(dot);
+        var maxChips = window.innerWidth <= 860 ? MAX_CHIPS_NARROW : MAX_CHIPS_WIDE;
+        var chips = document.createElement('span');
+        chips.className = 'chips';
+        dayEvents.slice(0, maxChips).forEach(function (ev) {
+          chips.appendChild(buildChip(ev));
         });
-        if (dayEvents.length > 3) {
+        if (dayEvents.length > maxChips) {
           var more = document.createElement('span');
           more.className = 'more';
-          more.textContent = '+' + (dayEvents.length - 3);
-          dots.appendChild(more);
+          more.textContent = '+' + (dayEvents.length - maxChips);
+          chips.appendChild(more);
         }
-        cell.appendChild(dots);
+        cell.appendChild(chips);
       }
 
       (function (dateStr) {
         cell.addEventListener('click', function () { selectDate(dateStr); });
+        cell.addEventListener('keydown', function (e) {
+          if (e.key === 'Enter' || e.key === ' ') {
+            e.preventDefault();
+            selectDate(dateStr);
+          }
+        });
       })(ds);
 
       frag.appendChild(cell);
@@ -309,6 +348,7 @@
     var btn = document.createElement('button');
     btn.type = 'button';
     btn.className = 'event-item';
+    btn.dataset.eventId = ev.id;
     btn.style.setProperty('--cat', catColor(ev.category));
 
     var bar = document.createElement('span');
@@ -463,6 +503,212 @@
   function renderAll() {
     renderCalendar();
     renderAgenda();
+  }
+
+  /* ============================================================
+   * 拖拽改期
+   * - 电脑：按住月历里的日程条（或右侧列表里的日程）拖到目标日期松开
+   * - 手机：长按日程条约 0.3 秒后拖动
+   * ============================================================ */
+  var dragState = null;        // 当前拖拽状态
+  var dropCell = null;         // 当前高亮的落点格子
+  var suppressClickUntil = 0;  // 拖拽结束后短暂屏蔽 click，避免误触打开弹窗
+
+  function findEvent(id) {
+    for (var i = 0; i < events.length; i++) {
+      if (events[i].id === id) return events[i];
+    }
+    return null;
+  }
+
+  function startGhost(x, y) {
+    var ev = findEvent(dragState.id);
+    if (!ev) return;
+    var ghost = document.createElement('div');
+    ghost.className = 'drag-ghost';
+    ghost.textContent = ev.title;
+    ghost.style.background = catColor(ev.category);
+    document.body.appendChild(ghost);
+    dragState.ghost = ghost;
+    if (dragState.el) dragState.el.classList.add('dragging');
+    document.body.classList.add('is-dragging');
+    updateGhost(x, y);
+  }
+
+  function updateGhost(x, y) {
+    if (!dragState || !dragState.ghost) return;
+    dragState.ghost.style.left = x + 'px';
+    dragState.ghost.style.top = y + 'px';
+
+    var under = document.elementFromPoint(x, y);
+    var cell = under ? under.closest('.day-cell') : null;
+    if (cell === dropCell) return;
+
+    if (dropCell) dropCell.classList.remove('drop-target');
+    dropCell = cell;
+    if (cell) cell.classList.add('drop-target');
+  }
+
+  function cleanupDrag() {
+    if (!dragState) return;
+    if (dragState.timer) clearTimeout(dragState.timer);
+    if (dragState.ghost && dragState.ghost.parentNode) {
+      dragState.ghost.parentNode.removeChild(dragState.ghost);
+    }
+    if (dragState.el) dragState.el.classList.remove('dragging');
+    if (dropCell) {
+      dropCell.classList.remove('drop-target');
+      dropCell = null;
+    }
+    document.body.classList.remove('is-dragging');
+    dragState = null;
+  }
+
+  function finishDrag(x, y) {
+    if (!dragState) return;
+    var id = dragState.id;
+
+    var under = document.elementFromPoint(x, y);
+    var cell = under ? under.closest('.day-cell') : null;
+    var target = cell ? cell.dataset.date : null;
+
+    cleanupDrag();
+    if (!target) return;
+
+    var ev = findEvent(id);
+    if (!ev || ev.date === target) return;
+
+    ev.date = target;
+    ev.updatedAt = Date.now();
+    saveEvents();
+    suppressClickUntil = Date.now() + 350;
+    selectDate(target);
+
+    var tip = '已改期到 ' + formatDateWithWeek(target);
+    if (ev.repeat !== 'none') tip += '（重复日程整个系列一起移动）';
+    toast(tip);
+  }
+
+  /* ----- 鼠标拖拽（电脑） ----- */
+  function onDragMouseDown(e) {
+    if (e.button !== 0) return;
+    var el = e.target.closest('.chip') || e.target.closest('.event-item');
+    if (!el) return;
+    var id = el.dataset.eventId;
+    if (!id || !findEvent(id)) return;
+
+    cleanupDrag();
+    dragState = {
+      id: id, el: el, type: 'mouse', moved: false,
+      startX: e.clientX, startY: e.clientY, ghost: null, timer: null
+    };
+    document.addEventListener('mousemove', onDragMouseMove);
+    document.addEventListener('mouseup', onDragMouseUp);
+  }
+
+  function onDragMouseMove(e) {
+    if (!dragState || dragState.type !== 'mouse') return;
+    if (!dragState.moved) {
+      var dist = Math.abs(e.clientX - dragState.startX) + Math.abs(e.clientY - dragState.startY);
+      if (dist < 7) return; // 还没拖起来，先当作普通点击
+      dragState.moved = true;
+      startGhost(e.clientX, e.clientY);
+    }
+    e.preventDefault();
+    updateGhost(e.clientX, e.clientY);
+  }
+
+  function onDragMouseUp(e) {
+    document.removeEventListener('mousemove', onDragMouseMove);
+    document.removeEventListener('mouseup', onDragMouseUp);
+    if (!dragState || dragState.type !== 'mouse') return;
+    if (dragState.moved) {
+      finishDrag(e.clientX, e.clientY);
+    } else {
+      cleanupDrag(); // 没移动，交给 click 事件打开编辑弹窗
+    }
+  }
+
+  /* ----- 触摸拖拽（手机：长按后拖动） ----- */
+  function onDragTouchStart(e) {
+    if (e.touches.length !== 1) return;
+    var chip = e.target.closest('.chip');
+    if (!chip) return;
+    var id = chip.dataset.eventId;
+    if (!id || !findEvent(id)) return;
+
+    cleanupDrag();
+    var t = e.touches[0];
+    dragState = {
+      id: id, el: chip, type: 'touch', moved: false,
+      startX: t.clientX, startY: t.clientY, ghost: null, timer: null
+    };
+
+    dragState.timer = setTimeout(function () {
+      if (!dragState || dragState.type !== 'touch' || dragState.moved) return;
+      dragState.moved = true;
+      startGhost(dragState.startX, dragState.startY);
+      if (navigator.vibrate) { try { navigator.vibrate(15); } catch (err) { /* 忽略 */ } }
+    }, 320);
+
+    document.addEventListener('touchmove', onDragTouchMove, { passive: false });
+    document.addEventListener('touchend', onDragTouchEnd);
+    document.addEventListener('touchcancel', onDragTouchCancel);
+  }
+
+  function onDragTouchMove(e) {
+    if (!dragState || dragState.type !== 'touch') return;
+    var t = e.touches[0];
+    if (!t) return;
+
+    if (!dragState.moved) {
+      var dist = Math.abs(t.clientX - dragState.startX) + Math.abs(t.clientY - dragState.startY);
+      if (dist > 9) {
+        // 还没长按就移动了：放弃拖拽，让页面正常滚动
+        removeTouchDragListeners();
+        cleanupDrag();
+        return;
+      }
+      e.preventDefault(); // 长按等待期间不让页面滚动
+      return;
+    }
+
+    e.preventDefault();
+    updateGhost(t.clientX, t.clientY);
+  }
+
+  function onDragTouchEnd(e) {
+    removeTouchDragListeners();
+    if (!dragState || dragState.type !== 'touch') return;
+    if (dragState.moved) {
+      var t = e.changedTouches && e.changedTouches[0];
+      if (t) finishDrag(t.clientX, t.clientY); else cleanupDrag();
+    } else {
+      cleanupDrag(); // 只是轻点，交给 click 打开编辑弹窗
+    }
+  }
+
+  function onDragTouchCancel() {
+    removeTouchDragListeners();
+    cleanupDrag();
+  }
+
+  function removeTouchDragListeners() {
+    document.removeEventListener('touchmove', onDragTouchMove);
+    document.removeEventListener('touchend', onDragTouchEnd);
+    document.removeEventListener('touchcancel', onDragTouchCancel);
+  }
+
+  function initDrag() {
+    document.addEventListener('mousedown', onDragMouseDown);
+    document.addEventListener('touchstart', onDragTouchStart, { passive: true });
+    // 拖拽刚结束时屏蔽掉紧随其后的 click，避免误打开编辑弹窗
+    document.addEventListener('click', function (e) {
+      if (Date.now() < suppressClickUntil) {
+        e.preventDefault();
+        e.stopPropagation();
+      }
+    }, true);
   }
 
   /* ---------- 交互：选择日期 / 切换月份 ---------- */
@@ -736,6 +982,18 @@
         if (!modal.classList.contains('hidden')) closeModal();
         toggleMenu(false);
       }
+    });
+
+    // 拖拽改期（鼠标 + 触摸）
+    initDrag();
+
+    // 窗口宽度变化时重算月历里显示几条日程
+    var resizeTimer = null;
+    window.addEventListener('resize', function () {
+      if (resizeTimer) clearTimeout(resizeTimer);
+      resizeTimer = setTimeout(function () {
+        if (!dragState) renderCalendar();
+      }, 150);
     });
 
     // 安装到桌面（PWA）
