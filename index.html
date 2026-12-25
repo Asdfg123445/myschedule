@@ -51,7 +51,7 @@
       </div>
       <div id="calGrid" class="cal-grid" role="grid" aria-label="日历"></div>
       <div id="legend" class="legend"></div>
-      <p class="drag-hint">拖动日程条到其他日期即可改期；手机上长按日程条再拖动</p>
+      <p class="drag-hint">电脑上：拖动日程条到其他日期即可改期；手机上：点日程右侧「移动」再点目标日期</p>
     </section>
 
     <section class="agenda-panel" aria-label="日程列表">
@@ -72,6 +72,12 @@
   </main>
 
   <button id="fab" type="button" class="fab" aria-label="新建日程">＋</button>
+
+  <!-- 手机端移动日程时的提示条 -->
+  <div id="moveBanner" class="move-banner hidden" role="status">
+    <span id="moveBannerText" class="move-banner-text"></span>
+    <button id="moveCancel" type="button" class="move-cancel">取消</button>
+  </div>
 
   <!-- 新建 / 编辑弹窗 -->
   <div id="modal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="modalTitle">

@@ -1,7 +1,7 @@
 /* 我的日程 · 离线缓存 Service Worker
  * 修改了页面文件后，把下面的版本号 +1（例如 v1 -> v2），
  * 用户下次打开就会自动拿到新版本。 */
-var CACHE_NAME = 'myschedule-v2';
+var CACHE_NAME = 'myschedule-v3';
 
 var ASSETS = [
   './',

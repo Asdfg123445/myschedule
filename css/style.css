@@ -349,6 +349,57 @@ body.is-dragging * { cursor: grabbing !important; user-select: none !important; 
   color: var(--muted);
 }
 
+/* 触屏设备上月历日程条只做展示，点击穿透到日期格子，避免误触打开弹窗 */
+@media (pointer: coarse) {
+  .chip { pointer-events: none; }
+}
+
+/* 手机端"移动模式"提示条 */
+.move-banner {
+  position: fixed;
+  left: 12px;
+  right: 12px;
+  bottom: calc(88px + env(safe-area-inset-bottom, 0px));
+  z-index: 45;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 12px 14px;
+  border-radius: 14px;
+  background: var(--primary);
+  color: #fff;
+  box-shadow: 0 10px 24px rgba(15, 23, 42, 0.25);
+  font-size: 14px;
+}
+.move-banner-text {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 600;
+}
+.move-cancel {
+  flex: none;
+  height: 34px;
+  padding: 0 16px;
+  border: none;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.22);
+  color: #fff;
+  font-size: 13px;
+  font-weight: 600;
+}
+.move-cancel:active { background: rgba(255, 255, 255, 0.35); }
+
+/* 移动模式下提示条会占据底部，toast 往上挪，避免和提示条重叠 */
+body.moving-mode .toast { bottom: calc(164px + env(safe-area-inset-bottom, 0px)); }
+
+/* 移动模式下，月历格子变成可点选的目标 */
+body.moving-mode .day-cell { border: 1px dashed var(--border); }
+body.moving-mode .day-cell.selected { border: 1px solid var(--primary); }
+body.moving-mode .day-cell:active { background: var(--primary-soft); }
+
 .legend {
   display: flex;
   flex-wrap: wrap;
@@ -392,8 +443,32 @@ body.is-dragging * { cursor: grabbing !important; user-select: none !important; 
   border-radius: var(--radius-sm);
   background: var(--panel);
   text-align: left;
+  cursor: pointer;
+  user-select: none;
+  -webkit-user-select: none;
   transition: border-color 0.15s, box-shadow 0.15s, transform 0.08s;
 }
+.event-item:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
+
+/* 手机端日程右侧的"移动"按钮（电脑上隐藏） */
+.event-move-btn {
+  display: none;
+  flex: none;
+  align-self: center;
+  align-items: center;
+  justify-content: center;
+  height: 34px;
+  padding: 0 14px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--panel);
+  color: var(--primary);
+  font-size: 13px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+.event-move-btn:active { background: var(--primary-soft); }
+body.is-touch .event-move-btn { display: inline-flex; }
 .event-item:hover {
   border-color: var(--cat, var(--primary));
   box-shadow: var(--shadow-sm);
