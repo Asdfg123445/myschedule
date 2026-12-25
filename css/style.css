@@ -989,3 +989,23 @@ body.moving-mode .day-cell:active { background: var(--primary-soft); }
 @media (prefers-reduced-motion: reduce) {
   * { animation: none !important; transition: none !important; }
 }
+
+/* ===== 安卓 APK：状态栏透明沉浸到壁纸，页面内容让出系统安全区 ===== */
+html.native {
+  background: var(--bg);
+  -webkit-tap-highlight-color: transparent;
+  -webkit-user-select: none;
+  user-select: none;
+}
+html.native input,
+html.native textarea,
+html.native [contenteditable="true"] {
+  -webkit-user-select: text;
+  user-select: text;
+}
+html.native .topbar {
+  padding-top: calc(10px + env(safe-area-inset-top, 0px));
+}
+html.native .modal-card {
+  max-height: calc(92vh - env(safe-area-inset-top, 0px));
+}

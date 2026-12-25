@@ -1,0 +1,9 @@
+{
+  "appId": "com.asdfg123445.myschedule",
+  "appName": "我的日程",
+  "webDir": "www",
+  "backgroundColor": "#eef2fb",
+  "android": {
+    "allowMixedContent": false
+  }
+}

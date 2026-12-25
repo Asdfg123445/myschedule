@@ -79,6 +79,9 @@
   // 触屏设备（手机/平板）：不用拖拽，改用"点「移动」按钮 → 点目标日期"，避免误触
   var IS_TOUCH = !!(window.matchMedia && window.matchMedia('(pointer: coarse)').matches);
 
+  // 原生壳（安卓 APK，Capacitor）：在 WebView 中运行，可调用系统闹钟 / 本地通知
+  var NATIVE = !!(window.Capacitor && typeof window.Capacitor.isNativePlatform === 'function' && window.Capacitor.isNativePlatform());
+
   /* ---------- 日期工具 ---------- */
   function pad2(n) { return n < 10 ? '0' + n : '' + n; }
 
@@ -255,6 +258,8 @@
     } catch (e) {
       alert('保存失败：浏览器存储空间不足或被禁用，请先导出备份。');
     }
+    // 安卓 APK：日程有变化时，把未来 60 天的提醒同步到系统闹钟（关掉 App 也会准时响）
+    if (NATIVE) syncNativeNotifications();
   }
 
   /* ---------- 重复规则 ---------- */
@@ -1023,6 +1028,17 @@
     if (data.remind >= 0) {
       ensureNotifyPermission();            // 用户主动设置提醒时，顺便申请系统通知权限
       setTimeout(checkReminders, 300);     // 如果到点时间已到，马上响
+      if (NATIVE && !localStorage.getItem(NATIVE_EXACT_ASKED)) {
+        var LN = nativePlugin('LocalNotifications');
+        if (LN && LN.checkExactNotificationSetting) {
+          LN.checkExactNotificationSetting().then(function (s) {
+            if (s && s.exact_alarm !== 'granted' && LN.changeExactNotificationSetting) {
+              localStorage.setItem(NATIVE_EXACT_ASKED, '1');
+              return LN.changeExactNotificationSetting();
+            }
+          }).catch(function () { /* 忽略 */ });
+        }
+      }
     }
   }
 
@@ -1196,6 +1212,12 @@
     var info = formatTime(ev) + ' · ' + formatDateWithWeek(dateStr) + (ev.note ? ' · ' + ev.note : '');
     var key = ev.id + '|' + dateStr + '|' + reminderTime(ev, dateStr);
 
+    // 安卓 APK：到点提醒已经由系统通知发出（带铃声和震动），App 在前台时只弹应用内提醒框，避免响两遍
+    if (NATIVE) {
+      if (!document.hidden) enqueueReminder(ev.title, info, null);
+      return;
+    }
+
     playAlarmSound();
     if (navigator.vibrate) { try { navigator.vibrate([300, 120, 300, 120, 300]); } catch (e) { /* 忽略 */ } }
     showSystemNotification('日程提醒：' + ev.title, info, key);
@@ -1234,6 +1256,189 @@
     s[key] = Date.now() + 10 * 60 * 1000;
     saveMap(SNOOZE_KEY, s);
     toast('10 分钟后再提醒');
+  }
+
+  /* ============================================================
+   * 安卓 APK 原生能力（Capacitor 插件）：系统本地通知（关掉 App 也会响）、返回键、状态栏
+   * 网页版 / 电脑版不执行这里的任何代码
+   * ============================================================ */
+  var NATIVE_WINDOW_DAYS = 60;      // 每次同步未来多少天的提醒到系统闹钟
+  var NATIVE_CHANNEL_ID = 'reminders';
+  var NATIVE_EXACT_ASKED = 'myschedule.nativeExactAsked';
+  var nativePendingMap = {};        // 系统通知 ID -> { title, body }
+  var nativeReady = false;
+
+  function nativePlugin(name) {
+    var caps = window.Capacitor;
+    if (!caps || !caps.Plugins) return null;
+    return caps.Plugins[name] || null;
+  }
+
+  // 网页 Date -> 系统通知 ID（正整数，同一条提醒每次生成同一个 ID，方便覆盖 / 取消）
+  function nativeNotifId(key) {
+    var h = 2166136261;
+    for (var i = 0; i < key.length; i++) {
+      h ^= key.charCodeAt(i);
+      h = (h * 16777619) >>> 0;
+    }
+    return (h % 2000000000) + 1;
+  }
+
+  function nativeBody(ev, dateStr) {
+    return formatTime(ev) + ' · ' + formatDateWithWeek(dateStr) + (ev.note ? ' · ' + ev.note : '');
+  }
+
+  // 未来 NATIVE_WINDOW_DAYS 天内所有到点时间还没过的提醒（含 10 分钟内的"稍后提醒"）
+  function collectNativeReminders() {
+    var now = Date.now();
+    var snooze = loadMap(SNOOZE_KEY);
+    var endD = addDays(new Date(), NATIVE_WINDOW_DAYS);
+    var list = [];
+    events.forEach(function (ev) {
+      if (ev.remind < 0) return;
+      for (var cur = new Date(); cur <= endD; cur = addDays(cur, 1)) {
+        var ds = toDateStr(cur);
+        if (!occursOn(ev, ds)) continue;
+        var fireAt = reminderTime(ev, ds);
+        if (fireAt === null) continue;
+        var key = ev.id + '|' + ds + '|' + fireAt;
+        if (snooze[key]) {
+          if (snooze[key] > now) list.push({ key: key + '|snooze', at: snooze[key], title: ev.title, body: nativeBody(ev, ds) });
+          continue;
+        }
+        if (fireAt <= now) continue;
+        list.push({ key: key, at: fireAt, title: ev.title, body: nativeBody(ev, ds) });
+      }
+    });
+    list.sort(function (a, b) { return a.at - b.at; });
+    return list;
+  }
+
+  // 把日程提醒同步到系统：先取消旧的，再按当前日程重新安排
+  function syncNativeNotifications() {
+    if (!NATIVE || !nativeReady) return;
+    var LN = nativePlugin('LocalNotifications');
+    if (!LN) return;
+    var list = collectNativeReminders();
+    var map = {};
+    var notifs = list.map(function (item) {
+      var id = nativeNotifId(item.key);
+      map[id] = { title: item.title, body: item.body, at: item.at };
+      return {
+        id: id,
+        title: '⏰ ' + item.title,
+        body: item.body,
+        largeBody: item.body,
+        channelId: NATIVE_CHANNEL_ID,
+        smallIcon: 'ic_stat_schedule',
+        iconColor: '#4f6df5',
+        autoCancel: true,
+        schedule: { at: new Date(item.at), allowWhileIdle: true }
+      };
+    });
+    nativePendingMap = map;
+    LN.cancelAll().then(function () {
+      if (!notifs.length) return null;
+      return LN.schedule({ notifications: notifs }).catch(function () { /* 没有通知权限等情况：忽略，前台提醒仍可用 */ });
+    }).catch(function () { /* 忽略 */ });
+  }
+
+  function setupNative() {
+    if (!NATIVE) return;
+    document.documentElement.classList.add('native');
+
+    var LN = nativePlugin('LocalNotifications');
+    var App = nativePlugin('App');
+    var SB = nativePlugin('StatusBar');
+
+    // 状态栏 / 导航栏：沉浸到壁纸里（页面顶部已留安全区）
+    try {
+      if (SB) {
+        var dark = prefersDark();
+        SB.setStyle({ style: dark ? 'DARK' : 'LIGHT' });
+        SB.setOverlaysWebView({ overlay: true });
+        if (typeof SB.setBackgroundColor === 'function') SB.setBackgroundColor({ color: '#00000000' });
+      }
+    } catch (e) { /* 忽略 */ }
+
+    // 安卓返回键：有弹窗先关弹窗，没有弹窗时退到桌面（不直接杀进程）
+    try {
+      if (App && App.addListener) {
+        App.addListener('backButton', function () {
+          if (bgModal && !bgModal.classList.contains('hidden')) { closeBgModal(); return; }
+          if (!reminderAlert.classList.contains('hidden')) { dismissReminder(false); return; }
+          if (!modal.classList.contains('hidden')) { closeModal(); return; }
+          if (movingEventId) { cancelMove(); return; }
+          if (menu && !menu.classList.contains('hidden')) { toggleMenu(false); return; }
+          if (document.activeElement && document.activeElement.tagName === 'INPUT') { document.activeElement.blur(); return; }
+          if (App.exitApp) App.exitApp();
+        });
+      }
+    } catch (e) { /* 忽略 */ }
+
+    if (!LN) return;
+
+    // 通知通道：重要级别（横幅 + 声音 + 震动），使用应用内铃声
+    try {
+      LN.createChannel({
+        id: NATIVE_CHANNEL_ID,
+        name: '日程提醒',
+        description: '日程到点时的闹钟提醒',
+        importance: 4,
+        visibility: 1,
+        sound: 'reminder.wav',
+        vibration: true,
+        lights: true,
+        lightColor: '#4f6df5'
+      }).catch(function () { /* 忽略 */ });
+    } catch (e) { /* 忽略 */ }
+
+    // 点击系统通知 → 打开对应的提醒弹窗（App 在后台或被杀掉后由系统拉起）
+    try {
+      LN.addListener('localNotificationActionPerformed', function (ev) {
+        var n = ev && ev.notification;
+        if (!n) return;
+        var item = nativePendingMap[n.id];
+        if (item) enqueueReminder(item.title, item.body, null);
+        else enqueueReminder(String(n.title || '日程提醒').replace(/^⏰\s*/, ''), n.body || '', null);
+      });
+    } catch (e) { /* 忽略 */ }
+
+    // 回到 App 时：同步一次提醒，并确认通知 / 精确闹钟权限
+    function onResume() {
+      syncNativeNotifications();
+      ensureNativePermissions(false);
+    }
+
+    // 申请通知权限；首次有提醒时顺带引导开启"闹钟和提醒"（精确闹钟）
+    function ensureNativePermissions(askExact) {
+      LN.checkPermissions().then(function (st) {
+        if (st && st.display === 'granted') return st;
+        return LN.requestPermissions();
+      }).then(function () {
+        if (!askExact || localStorage.getItem(NATIVE_EXACT_ASKED)) return;
+        return LN.checkExactNotificationSetting().then(function (s) {
+          if (s && s.exact_alarm !== 'granted') {
+            localStorage.setItem(NATIVE_EXACT_ASKED, '1');
+            return LN.changeExactNotificationSetting();
+          }
+        });
+      }).then(function () {
+        syncNativeNotifications();
+      }).catch(function () { /* 忽略 */ });
+    }
+
+    nativeReady = true;
+    var hasReminders = events.some(function (e) { return e.remind >= 0; });
+    if (hasReminders) ensureNativePermissions(true);
+    else ensureNativePermissions(false);
+    syncNativeNotifications();
+
+    try {
+      if (App && App.addListener) {
+        App.addListener('appStateChange', function (state) { if (state && state.isActive) onResume(); });
+      }
+    } catch (e) { /* 忽略 */ }
   }
 
   /* ----- 铃声（用 Web Audio 生成，不需要音频文件） ----- */
@@ -1656,6 +1861,7 @@
     renderLegend();
     bindEvents();
     renderAll();
+    if (NATIVE) setupNative();
 
     // 闹钟提醒：启动时检查一次，之后每 20 秒检查一次；回到页面时也检查
     checkReminders();
