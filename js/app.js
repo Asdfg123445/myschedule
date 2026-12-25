@@ -293,7 +293,7 @@
     chip.dataset.eventId = ev.id;
     chip.style.setProperty('--cat', catColor(ev.category));
     chip.style.setProperty('--cat-soft', hexToRgba(catColor(ev.category), 0.16));
-    chip.title = ev.title + ' · ' + formatTime(ev) + (IS_TOUCH ? '' : '（拖动可改期）');
+    chip.title = ev.title + ' · ' + formatTime(ev) + (IS_TOUCH ? '（长按可拖动改期）' : '（拖动可改期）');
 
     var txt = document.createElement('span');
     txt.className = 'chip-text';
@@ -302,6 +302,7 @@
 
     chip.addEventListener('click', function (e) {
       if (Date.now() < suppressClickUntil) return;
+      if (IS_TOUCH) return; // 手机上轻点日程条 = 选中当天（不弹编辑框，避免误触）；长按才拖动
       e.stopPropagation();
       openModal(ev.id);
     });
@@ -581,7 +582,7 @@
   /* ============================================================
    * 移动日程（改期）
    * - 电脑：按住月历里的日程条（或右侧列表里的日程）拖到目标日期松开
-   * - 手机：点日程右侧的「移动」按钮，再点目标日期（不拖拽，避免误触）
+   * - 手机：长按日程条约 0.3 秒后拖动；也可以点日程右侧「移动」按钮再点目标日期
    * ============================================================ */
   var dragState = null;        // 当前拖拽状态
   var dropCell = null;         // 当前高亮的落点格子
@@ -728,8 +729,79 @@
     }
   }
 
+  /* ----- 触摸拖拽（手机：长按日程条 0.3 秒后拖动） ----- */
+  function onDragTouchStart(e) {
+    if (e.touches.length !== 1) return;
+    var chip = e.target.closest('.chip');
+    if (!chip) return;
+    var id = chip.dataset.eventId;
+    if (!id || !findEvent(id)) return;
+
+    cleanupDrag();
+    var t = e.touches[0];
+    dragState = {
+      id: id, el: chip, type: 'touch', moved: false,
+      startX: t.clientX, startY: t.clientY, ghost: null, timer: null
+    };
+
+    dragState.timer = setTimeout(function () {
+      if (!dragState || dragState.type !== 'touch' || dragState.moved) return;
+      dragState.moved = true;
+      startGhost(dragState.startX, dragState.startY);
+      if (navigator.vibrate) { try { navigator.vibrate(15); } catch (err) { /* 忽略 */ } }
+    }, 300);
+
+    document.addEventListener('touchmove', onDragTouchMove, { passive: false });
+    document.addEventListener('touchend', onDragTouchEnd);
+    document.addEventListener('touchcancel', onDragTouchCancel);
+  }
+
+  function onDragTouchMove(e) {
+    if (!dragState || dragState.type !== 'touch') return;
+    var t = e.touches[0];
+    if (!t) return;
+
+    if (!dragState.moved) {
+      var dist = Math.abs(t.clientX - dragState.startX) + Math.abs(t.clientY - dragState.startY);
+      if (dist > 9) {
+        // 还没长按就移动了：放弃拖拽（页面正常滚动由 touch-action 控制）
+        removeTouchDragListeners();
+        cleanupDrag();
+        return;
+      }
+      e.preventDefault(); // 长按等待期间不滚动
+      return;
+    }
+
+    e.preventDefault();
+    updateGhost(t.clientX, t.clientY);
+  }
+
+  function onDragTouchEnd(e) {
+    removeTouchDragListeners();
+    if (!dragState || dragState.type !== 'touch') return;
+    if (dragState.moved) {
+      var t = e.changedTouches && e.changedTouches[0];
+      if (t) finishDrag(t.clientX, t.clientY); else cleanupDrag();
+    } else {
+      cleanupDrag(); // 只是轻点，交给 click 事件
+    }
+  }
+
+  function onDragTouchCancel() {
+    removeTouchDragListeners();
+    cleanupDrag();
+  }
+
+  function removeTouchDragListeners() {
+    document.removeEventListener('touchmove', onDragTouchMove);
+    document.removeEventListener('touchend', onDragTouchEnd);
+    document.removeEventListener('touchcancel', onDragTouchCancel);
+  }
+
   function initDrag() {
     document.addEventListener('mousedown', onDragMouseDown);
+    document.addEventListener('touchstart', onDragTouchStart, { passive: true });
 
     // 拖拽刚结束时屏蔽掉紧随其后的 click，避免误打开编辑弹窗
     document.addEventListener('click', function (e) {

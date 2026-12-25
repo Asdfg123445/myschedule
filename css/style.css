@@ -349,9 +349,16 @@ body.is-dragging * { cursor: grabbing !important; user-select: none !important; 
   color: var(--muted);
 }
 
-/* 触屏设备上月历日程条只做展示，点击穿透到日期格子，避免误触打开弹窗 */
+/* 触屏设备：日程条支持长按拖动（touch-action: none 避免拖到一半被页面滚动抢走），
+   长按不弹浏览器菜单（配合 JS 里的 contextmenu 拦截） */
 @media (pointer: coarse) {
-  .chip { pointer-events: none; }
+  .chip {
+    pointer-events: auto;
+    touch-action: none;
+    -webkit-touch-callout: none;
+    user-select: none;
+    -webkit-user-select: none;
+  }
 }
 
 /* 手机端"移动模式"提示条 */
