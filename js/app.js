@@ -9,6 +9,36 @@
   var STORAGE_KEY = 'myschedule.events.v1';
   var FIRED_KEY = 'myschedule.fired.v1';     // 已响过的提醒（避免重复响）
   var SNOOZE_KEY = 'myschedule.snooze.v1';   // "稍后提醒"的待响时间
+  var BG_KEY = 'myschedule.bg.v1';           // 背景设置（壁纸、模糊、压暗）
+
+  // 内置壁纸（CSS 渐变，浅色/深色各一套，不依赖网络图片）
+  var BG_PRESETS = [
+    {
+      id: 'mist', name: '雾蓝',
+      light: 'radial-gradient(1100px 760px at 8% -6%, #cfe0ff 0%, rgba(207,224,255,0) 60%), radial-gradient(900px 700px at 96% 4%, #ecdcff 0%, rgba(236,220,255,0) 55%), radial-gradient(900px 720px at 50% 106%, #d3f0ff 0%, rgba(211,240,255,0) 60%), linear-gradient(180deg, #f4f7fd 0%, #edf1fa 100%)',
+      dark: 'radial-gradient(1100px 760px at 8% -6%, #1b2a4d 0%, rgba(27,42,77,0) 60%), radial-gradient(900px 700px at 96% 4%, #2a1f4d 0%, rgba(42,31,77,0) 55%), radial-gradient(900px 720px at 50% 106%, #12324a 0%, rgba(18,50,74,0) 60%), linear-gradient(180deg, #0d1220 0%, #0a0f1a 100%)'
+    },
+    {
+      id: 'sunset', name: '暮光橙',
+      light: 'radial-gradient(1000px 720px at 12% 0%, #ffd9c2 0%, rgba(255,217,194,0) 60%), radial-gradient(900px 700px at 92% 8%, #ffc9e0 0%, rgba(255,201,224,0) 55%), radial-gradient(900px 700px at 50% 105%, #e2d4ff 0%, rgba(226,212,255,0) 60%), linear-gradient(180deg, #fff6f0 0%, #fdf1f6 100%)',
+      dark: 'radial-gradient(1000px 720px at 12% 0%, #4a2436 0%, rgba(74,36,54,0) 60%), radial-gradient(900px 700px at 92% 8%, #3b2145 0%, rgba(59,33,69,0) 55%), radial-gradient(900px 700px at 50% 105%, #2a1c3d 0%, rgba(42,28,61,0) 60%), linear-gradient(180deg, #170f1c 0%, #120d17 100%)'
+    },
+    {
+      id: 'forest', name: '森野绿',
+      light: 'radial-gradient(1000px 720px at 10% -4%, #cdeedd 0%, rgba(205,238,221,0) 60%), radial-gradient(900px 700px at 95% 6%, #d8f3c9 0%, rgba(216,243,201,0) 55%), radial-gradient(900px 700px at 50% 105%, #c9e9f0 0%, rgba(201,233,240,0) 60%), linear-gradient(180deg, #f2fbf6 0%, #eef7f1 100%)',
+      dark: 'radial-gradient(1000px 720px at 10% -4%, #163a30 0%, rgba(22,58,48,0) 60%), radial-gradient(900px 700px at 95% 6%, #1c3a26 0%, rgba(28,58,38,0) 55%), radial-gradient(900px 700px at 50% 105%, #122f3a 0%, rgba(18,47,58,0) 60%), linear-gradient(180deg, #0b1614 0%, #0a1310 100%)'
+    },
+    {
+      id: 'ocean', name: '海岸蓝',
+      light: 'radial-gradient(1000px 720px at 10% 0%, #c7e6ff 0%, rgba(199,230,255,0) 60%), radial-gradient(900px 700px at 94% 6%, #d6f3ff 0%, rgba(214,243,255,0) 55%), radial-gradient(900px 700px at 50% 105%, #bfd4ff 0%, rgba(191,212,255,0) 60%), linear-gradient(180deg, #f1f9ff 0%, #edf4fd 100%)',
+      dark: 'radial-gradient(1000px 720px at 10% 0%, #10314f 0%, rgba(16,49,79,0) 60%), radial-gradient(900px 700px at 94% 6%, #122b4a 0%, rgba(18,43,74,0) 55%), radial-gradient(900px 700px at 50% 105%, #1a2447 0%, rgba(26,36,71,0) 60%), linear-gradient(180deg, #0a1420 0%, #0a111c 100%)'
+    },
+    {
+      id: 'plum', name: '紫雾',
+      light: 'radial-gradient(1000px 720px at 10% -4%, #e4d9ff 0%, rgba(228,217,255,0) 60%), radial-gradient(900px 700px at 94% 6%, #ffd9ee 0%, rgba(255,217,238,0) 55%), radial-gradient(900px 700px at 50% 105%, #cfe0ff 0%, rgba(207,224,255,0) 60%), linear-gradient(180deg, #f8f4ff 0%, #f2f0fc 100%)',
+      dark: 'radial-gradient(1000px 720px at 10% -4%, #2e2050 0%, rgba(46,32,80,0) 60%), radial-gradient(900px 700px at 94% 6%, #3d1f42 0%, rgba(61,31,66,0) 55%), radial-gradient(900px 700px at 50% 105%, #1a2445 0%, rgba(26,36,69,0) 60%), linear-gradient(180deg, #120f1e 0%, #0e0c18 100%)'
+    }
+  ];
 
   // 提醒选项（值 = 提前多少分钟，-1 = 不提醒；全天日程固定当天 09:00）
   var REMIND_OPTIONS_TIMED = [
@@ -126,6 +156,16 @@
   var reminderInfo = $('reminderInfo');
   var reminderSnooze = $('reminderSnooze');
   var reminderOk = $('reminderOk');
+  var bgModal = $('bgModal');
+  var bgPresets = $('bgPresets');
+  var bgUploadBtn = $('bgUploadBtn');
+  var bgClearBtn = $('bgClearBtn');
+  var bgFile = $('bgFile');
+  var bgBlur = $('bgBlur');
+  var bgDim = $('bgDim');
+  var bgBlurVal = $('bgBlurVal');
+  var bgDimVal = $('bgDimVal');
+  var bgSliders = $('bgSliders');
 
   /* ---------- 状态 ---------- */
   var events = loadEvents();
@@ -139,6 +179,7 @@
   var searchQuery = '';
   var deferredInstallPrompt = null;
   var toastTimer = null;
+  var bg = loadBg();
 
   /* ---------- 数据读写 ---------- */
   function normalizeEvent(raw) {
@@ -1272,6 +1313,201 @@
     enqueueReminder('测试提醒', '听到铃声并看到这条提醒，说明闹钟功能正常', null);
   }
 
+  /* ============================================================
+   * 背景设置（壁纸 / 自定义图片 / 模糊 / 压暗）
+   * ============================================================ */
+  function prefersDark() {
+    return !!(window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches);
+  }
+
+  function defaultBg() {
+    return { mode: 'preset', preset: 'mist', image: null, blur: 6, dim: 30 };
+  }
+
+  function findPreset(id) {
+    for (var i = 0; i < BG_PRESETS.length; i++) {
+      if (BG_PRESETS[i].id === id) return BG_PRESETS[i];
+    }
+    return null;
+  }
+
+  function loadBg() {
+    var d = defaultBg();
+    try {
+      var raw = localStorage.getItem(BG_KEY);
+      if (!raw) return d;
+      var o = JSON.parse(raw);
+      if (!o || typeof o !== 'object') return d;
+      if (o.mode === 'image' && typeof o.image === 'string' && o.image.indexOf('data:image/') === 0) {
+        d.mode = 'image';
+        d.image = o.image;
+      } else {
+        d.mode = 'preset';
+        d.preset = findPreset(o.preset) ? o.preset : 'mist';
+        d.image = (typeof o.image === 'string' && o.image.indexOf('data:image/') === 0) ? o.image : null;
+      }
+      d.blur = Math.min(16, Math.max(0, Number(o.blur) || 0));
+      d.dim = Math.min(60, Math.max(0, Number(o.dim) || 0));
+      return d;
+    } catch (e) {
+      return d;
+    }
+  }
+
+  function saveBg() {
+    try {
+      localStorage.setItem(BG_KEY, JSON.stringify(bg));
+      return true;
+    } catch (e) {
+      return false;
+    }
+  }
+
+  function applyBackground() {
+    var root = document.documentElement;
+    var isImage = bg.mode === 'image' && !!bg.image;
+    var preset = findPreset(bg.preset) || BG_PRESETS[0];
+    var css = isImage ? 'url("' + bg.image + '")' : (prefersDark() ? preset.dark : preset.light);
+    root.style.setProperty('--bg-image', css);
+    root.style.setProperty('--bg-blur', (isImage ? bg.blur : 0) + 'px');
+    root.style.setProperty('--bg-dim', (isImage ? (bg.dim / 100) : 0).toFixed(2));
+  }
+
+  function makeBgSwatch(id, name, css, selected) {
+    var b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'bg-swatch';
+    b.dataset.bgId = id;
+    b.setAttribute('aria-pressed', selected ? 'true' : 'false');
+
+    var thumb = document.createElement('span');
+    thumb.className = 'bg-swatch-thumb';
+    thumb.style.backgroundImage = css;
+
+    var label = document.createElement('span');
+    label.className = 'bg-swatch-name';
+    label.textContent = name;
+
+    b.appendChild(thumb);
+    b.appendChild(label);
+    b.addEventListener('click', function () {
+      if (id === 'custom') {
+        bg.mode = 'image';
+      } else {
+        bg.mode = 'preset';
+        bg.preset = id;
+      }
+      saveBg();
+      applyBackground();
+      renderBgPresets();
+      syncBgControls();
+    });
+    return b;
+  }
+
+  function renderBgPresets() {
+    var dark = prefersDark();
+    var frag = document.createDocumentFragment();
+    if (bg.image) {
+      frag.appendChild(makeBgSwatch('custom', '我的图片', 'url("' + bg.image + '")', bg.mode === 'image'));
+    }
+    BG_PRESETS.forEach(function (p) {
+      frag.appendChild(makeBgSwatch(p.id, p.name, dark ? p.dark : p.light, bg.mode === 'preset' && bg.preset === p.id));
+    });
+    bgPresets.replaceChildren(frag);
+  }
+
+  function syncBgControls() {
+    var isImage = bg.mode === 'image' && !!bg.image;
+    bgSliders.classList.toggle('disabled', !isImage);
+    bgSliders.classList.toggle('hidden', !isImage);
+    bgBlur.disabled = !isImage;
+    bgDim.disabled = !isImage;
+    bgBlur.value = String(bg.blur);
+    bgDim.value = String(bg.dim);
+    bgBlurVal.textContent = bg.blur + 'px';
+    bgDimVal.textContent = bg.dim + '%';
+  }
+
+  function openBgModal() {
+    renderBgPresets();
+    syncBgControls();
+    bgModal.classList.remove('hidden');
+    document.body.classList.add('modal-open');
+  }
+
+  function closeBgModal() {
+    bgModal.classList.add('hidden');
+    if (modal.classList.contains('hidden')) document.body.classList.remove('modal-open');
+  }
+
+  function encodeBgImage(img) {
+    var steps = [
+      { max: 1920, q: 0.82 },
+      { max: 1600, q: 0.76 },
+      { max: 1280, q: 0.7 },
+      { max: 1024, q: 0.62 }
+    ];
+    var limit = 2.4 * 1024 * 1024; // dataURL 字符数上限，给 localStorage 留余量
+    for (var i = 0; i < steps.length; i++) {
+      var s = steps[i];
+      var scale = Math.min(1, s.max / Math.max(img.width, img.height));
+      var w = Math.max(1, Math.round(img.width * scale));
+      var h = Math.max(1, Math.round(img.height * scale));
+      var canvas = document.createElement('canvas');
+      canvas.width = w;
+      canvas.height = h;
+      var ctx = canvas.getContext('2d');
+      ctx.drawImage(img, 0, 0, w, h);
+      var url = canvas.toDataURL('image/jpeg', s.q);
+      if (url.length <= limit) return url;
+    }
+    return null;
+  }
+
+  function handleBgFile(file) {
+    if (!file) return;
+    if (!/^image\//.test(file.type)) { alert('请选择图片文件（JPG / PNG / WebP）'); return; }
+
+    var reader = new FileReader();
+    reader.onload = function () {
+      var img = new Image();
+      img.onload = function () {
+        try {
+          var dataUrl = encodeBgImage(img);
+          if (!dataUrl) { alert('这张图片太大了，请换一张小一点的图片'); return; }
+          var prev = { mode: bg.mode, preset: bg.preset, image: bg.image };
+          bg.image = dataUrl;
+          bg.mode = 'image';
+          if (!saveBg()) {
+            bg.mode = prev.mode; bg.preset = prev.preset; bg.image = prev.image;
+            alert('图片太大，浏览器存储空间不够，保存失败了，请换一张小一点的图片');
+            return;
+          }
+          applyBackground();
+          renderBgPresets();
+          syncBgControls();
+          toast('背景已更新');
+        } catch (e) {
+          alert('图片处理失败，请换一张图片试试');
+        }
+      };
+      img.onerror = function () { alert('这个图片格式浏览器不支持，请换成 JPG / PNG'); };
+      img.src = reader.result;
+    };
+    reader.onerror = function () { alert('读取图片失败，请重试'); };
+    reader.readAsDataURL(file);
+  }
+
+  function clearBg() {
+    bg = defaultBg();
+    saveBg();
+    applyBackground();
+    renderBgPresets();
+    syncBgControls();
+    toast('已恢复默认背景');
+  }
+
   /* ---------- 提示条 ---------- */
   function toast(msg) {
     toastEl.textContent = msg;
@@ -1325,6 +1561,33 @@
     $('moveCancel').addEventListener('click', cancelMove);
     importFile.addEventListener('change', handleImportFile);
 
+    // 背景设置
+    $('bgMenuBtn').addEventListener('click', function () { toggleMenu(false); openBgModal(); });
+    $('closeBgModal').addEventListener('click', closeBgModal);
+    $('bgDone').addEventListener('click', closeBgModal);
+    bgModal.addEventListener('mousedown', function (e) {
+      if (e.target === bgModal) closeBgModal();
+    });
+    bgUploadBtn.addEventListener('click', function () { bgFile.click(); });
+    bgFile.addEventListener('change', function () {
+      var f = bgFile.files && bgFile.files[0];
+      bgFile.value = '';
+      handleBgFile(f);
+    });
+    bgClearBtn.addEventListener('click', clearBg);
+    bgBlur.addEventListener('input', function () {
+      bg.blur = Number(bgBlur.value) || 0;
+      bgBlurVal.textContent = bg.blur + 'px';
+      applyBackground();
+      saveBg();
+    });
+    bgDim.addEventListener('input', function () {
+      bg.dim = Number(bgDim.value) || 0;
+      bgDimVal.textContent = bg.dim + '%';
+      applyBackground();
+      saveBg();
+    });
+
     // 提醒弹窗按钮
     reminderOk.addEventListener('click', function () { dismissReminder(false); });
     reminderSnooze.addEventListener('click', function () { dismissReminder(true); });
@@ -1341,6 +1604,7 @@
     document.addEventListener('keydown', function (e) {
       if (e.key === 'Escape') {
         if (!reminderAlert.classList.contains('hidden')) { dismissReminder(false); return; }
+        if (!bgModal.classList.contains('hidden')) { closeBgModal(); return; }
         if (!modal.classList.contains('hidden')) closeModal();
         cancelMove();
         toggleMenu(false);
@@ -1379,6 +1643,16 @@
   /* ---------- 启动 ---------- */
   function init() {
     if (IS_TOUCH) document.body.classList.add('is-touch');
+    applyBackground();
+    if (window.matchMedia) {
+      var darkMq = window.matchMedia('(prefers-color-scheme: dark)');
+      var onSchemeChange = function () {
+        applyBackground();
+        if (!bgModal.classList.contains('hidden')) renderBgPresets();
+      };
+      if (darkMq.addEventListener) darkMq.addEventListener('change', onSchemeChange);
+      else if (darkMq.addListener) darkMq.addListener(onSchemeChange);
+    }
     renderLegend();
     bindEvents();
     renderAll();
